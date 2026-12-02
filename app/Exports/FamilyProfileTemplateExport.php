@@ -9,8 +9,9 @@ class FamilyProfileTemplateExport implements WithMultipleSheets
     public function sheets(): array
     {
         return [
-            new FamilyProfileTemplateSheet,
-            new OptionsReferenceSheet,
+            new FamilyProfileFamiliesTemplateSheet,
+            new FamilyProfileMembersTemplateSheet,
+            new FamilyProfileGuideSheet,
         ];
     }
 }

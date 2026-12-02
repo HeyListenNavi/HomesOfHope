@@ -30,7 +30,7 @@ class ListFamilyProfiles extends ListRecords
                     ->label('Importar Datos')
                     ->icon('heroicon-o-document-arrow-up')
                     ->color('success')
-                    ->modalDescription('Sube el archivo Excel con los datos. Consulta la pestaña "Guía de Valores" en la plantilla para ver los formatos aceptados.')
+                    ->modalDescription('Sube el archivo Excel con las hojas "Familias completas" e "Integrantes". No se importan fotos ni documentos. Usa la hoja "Guia importacion" como referencia.')
                     ->form([
                         Forms\Components\FileUpload::make('attachment')
                             ->label('Archivo Excel')
@@ -48,7 +48,7 @@ class ListFamilyProfiles extends ListRecords
                                 ->title('Importación finalizada con éxito')
                                 ->success()
                                 ->send();
-                        } catch (\Exception $e) {
+                        } catch (\Throwable $e) {
                             Notification::make()
                                 ->title('Error durante la importación')
                                 ->body($e->getMessage())
