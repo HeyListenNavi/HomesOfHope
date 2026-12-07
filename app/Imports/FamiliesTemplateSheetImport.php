@@ -5,6 +5,7 @@ namespace App\Imports;
 use App\Enums\LandService;
 use App\Imports\Support\LabelValueResolver;
 use App\Models\FamilyProfile;
+use App\Support\LocationLinkParser;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Maatwebsite\Excel\Concerns\ToCollection;
@@ -49,6 +50,8 @@ class FamiliesTemplateSheetImport implements ToCollection
                 $services[] = LandService::Sewage->value;
             }
 
+            $location = LocationLinkParser::parse($this->nullableString($arr[8] ?? null));
+
             $profile = new FamilyProfile([
                 'family_name' => $familyName,
                 'status' => $status,
@@ -57,7 +60,9 @@ class FamiliesTemplateSheetImport implements ToCollection
                 'land_city' => $this->nullableString($arr[5] ?? null),
                 'land_colony' => $this->nullableString($arr[6] ?? null),
                 'land_address' => $this->nullableString($arr[7] ?? null),
-                'land_address_link' => $this->nullableString($arr[8] ?? null),
+                'land_address_link' => $location['link'],
+                'land_latitude' => $location['lat'],
+                'land_longitude' => $location['lng'],
                 'land_ownership_time' => $this->nullableString($arr[9] ?? null),
                 'lives_on_land' => LabelValueResolver::boolFrom($arr[10] ?? null),
                 'land_total_cost' => $this->nullableNumber($arr[11] ?? null),

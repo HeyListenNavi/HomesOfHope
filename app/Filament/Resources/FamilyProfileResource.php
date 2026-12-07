@@ -13,6 +13,7 @@ use App\Filament\Resources\FamilyProfileResource\Pages;
 use App\Filament\Resources\FamilyProfileResource\RelationManagers;
 use App\Models\FamilyProfile;
 use App\Models\Tag;
+use App\Support\LocationLinkParser;
 use Dotswan\MapPicker\Fields\Map;
 use Filament\Forms;
 use Filament\Forms\Components\Grid;
@@ -199,23 +200,19 @@ class FamilyProfileResource extends Resource
                                                             ->prefixIcon('heroicon-m-map')
                                                             ->live(onBlur: true)
                                                             ->afterStateUpdated(function (Set $set, $state, $livewire) {
-                                                                if (! str_starts_with($state, 'http') && str_contains($state, '+')) {
-                                                                    $code = trim($state);
+                                                                $parsed = LocationLinkParser::parse(is_string($state) ? $state : null);
 
-                                                                    if (OpenLocationCode::isValid($code)) {
-                                                                        if (OpenLocationCode::isShort($code)) {
-                                                                            $fullCode = OpenLocationCode::recoverNearest($code, 32.5149, -117.0382);
-                                                                            $area = OpenLocationCode::decode($fullCode);
-                                                                        } else {
-                                                                            $area = OpenLocationCode::decode($code);
-                                                                        }
+                                                                if ($parsed['lat'] !== null && $parsed['lng'] !== null) {
+                                                                    $set('land_latitude', $parsed['lat']);
+                                                                    $set('land_longitude', $parsed['lng']);
+                                                                    $set('land_map', ['lat' => $parsed['lat'], 'lng' => $parsed['lng']]);
+                                                                }
 
-                                                                        $set('land_latitude', round($area->latitudeCenter, 8));
-                                                                        $set('land_longitude', round($area->longitudeCenter, 8));
-                                                                        $set('land_map', ['lat' => $area->latitudeCenter, 'lng' => $area->longitudeCenter]);
-                                                                    }
+                                                                if ($parsed['link'] !== null && $parsed['link'] !== $state) {
+                                                                    $set('land_address_link', $parsed['link']);
+                                                                }
 
-                                                                    $set('land_address_link', 'https://www.google.com/maps/search/?api=1&query='.urlencode($state));
+                                                                if ($parsed['lat'] !== null && $parsed['lng'] !== null) {
                                                                     $livewire->dispatch('refreshMap');
                                                                 }
                                                             })
@@ -399,23 +396,19 @@ class FamilyProfileResource extends Resource
                                                             ->prefixIcon('heroicon-m-map')
                                                             ->live(onBlur: true)
                                                             ->afterStateUpdated(function (Set $set, $state, $livewire) {
-                                                                if (! str_starts_with($state, 'http') && str_contains($state, '+')) {
-                                                                    $code = trim($state);
+                                                                $parsed = LocationLinkParser::parse(is_string($state) ? $state : null);
 
-                                                                    if (OpenLocationCode::isValid($code)) {
-                                                                        if (OpenLocationCode::isShort($code)) {
-                                                                            $fullCode = OpenLocationCode::recoverNearest($code, 32.5149, -117.0382);
-                                                                            $area = OpenLocationCode::decode($fullCode);
-                                                                        } else {
-                                                                            $area = OpenLocationCode::decode($code);
-                                                                        }
+                                                                if ($parsed['lat'] !== null && $parsed['lng'] !== null) {
+                                                                    $set('home_latitude', $parsed['lat']);
+                                                                    $set('home_longitude', $parsed['lng']);
+                                                                    $set('home_map', ['lat' => $parsed['lat'], 'lng' => $parsed['lng']]);
+                                                                }
 
-                                                                        $set('home_latitude', round($area->latitudeCenter, 8));
-                                                                        $set('home_longitude', round($area->longitudeCenter, 8));
-                                                                        $set('home_map', ['lat' => $area->latitudeCenter, 'lng' => $area->longitudeCenter]);
-                                                                    }
+                                                                if ($parsed['link'] !== null && $parsed['link'] !== $state) {
+                                                                    $set('home_address_link', $parsed['link']);
+                                                                }
 
-                                                                    $set('home_address_link', 'https://www.google.com/maps/search/?api=1&query='.urlencode($state));
+                                                                if ($parsed['lat'] !== null && $parsed['lng'] !== null) {
                                                                     $livewire->dispatch('refreshMap');
                                                                 }
                                                             })

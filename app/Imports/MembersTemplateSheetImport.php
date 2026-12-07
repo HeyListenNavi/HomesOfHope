@@ -7,6 +7,7 @@ use App\Models\FamilyMember;
 use App\Models\FamilyProfile;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Str;
 use Maatwebsite\Excel\Concerns\ToCollection;
 use PhpOffice\PhpSpreadsheet\Shared\Date;
 
@@ -14,6 +15,9 @@ class MembersTemplateSheetImport implements ToCollection
 {
     /** @var callable */
     protected $familiesResolver;
+
+    /** @var array<int, array{type: string, name: string, identifier: string, reason: string}> */
+    public array $skippedItems = [];
 
     public function __construct(callable $familiesResolver)
     {
@@ -23,6 +27,15 @@ class MembersTemplateSheetImport implements ToCollection
     public function collection(Collection $rows): void
     {
         $familiesByTemplateId = ($this->familiesResolver)();
+
+        /** @var array<string, int> $attemptedByTemplateId */
+        $attemptedByTemplateId = [];
+
+        /** @var array<string, int> $createdByTemplateId */
+        $createdByTemplateId = [];
+
+        /** @var array<string, true> $seenCurps */
+        $seenCurps = [];
 
         $isFirst = true;
         foreach ($rows as $row) {
@@ -46,6 +59,32 @@ class MembersTemplateSheetImport implements ToCollection
                 continue;
             }
 
+            $attemptedByTemplateId[$templateId] = ($attemptedByTemplateId[$templateId] ?? 0) + 1;
+
+            $rawCurp = $this->nullableString($arr[6] ?? null);
+            $curp = $rawCurp !== null ? Str::upper($rawCurp) : null;
+
+            if ($curp !== null && (isset($seenCurps[$curp]) || FamilyMember::query()->where('curp', $curp)->exists())) {
+                $fullName = trim(implode(' ', array_filter([
+                    $name,
+                    $this->nullableString($arr[3] ?? null),
+                    $this->nullableString($arr[4] ?? null),
+                ])));
+
+                $this->skippedItems[] = [
+                    'type' => 'Integrante',
+                    'name' => $fullName,
+                    'identifier' => $curp,
+                    'reason' => "CURP ya registrado (Familia {$profile->family_name})",
+                ];
+
+                continue;
+            }
+
+            if ($curp !== null) {
+                $seenCurps[$curp] = true;
+            }
+
             $birthDate = $this->transformDate($arr[5] ?? null);
             $weeklyIncome = $this->nullableNumber($arr[11] ?? null);
             $pregnancyMonths = $this->nullableInt($arr[18] ?? null);
@@ -56,7 +95,7 @@ class MembersTemplateSheetImport implements ToCollection
                 'paternal_surname' => $this->nullableString($arr[3] ?? null),
                 'maternal_surname' => $this->nullableString($arr[4] ?? null),
                 'birth_date' => $birthDate,
-                'curp' => $this->nullableString($arr[6] ?? null),
+                'curp' => $curp,
                 'relationship' => LabelValueResolver::relationshipFrom($arr[1] ?? null),
                 'phone' => $this->nullableString($arr[7] ?? null),
                 'origin_country' => $this->nullableString($arr[8] ?? null) ?? 'México',
@@ -74,6 +113,24 @@ class MembersTemplateSheetImport implements ToCollection
                 'is_responsible' => LabelValueResolver::boolFrom($arr[20] ?? null),
                 'is_land_owner' => LabelValueResolver::boolFrom($arr[21] ?? null),
             ]);
+
+            $createdByTemplateId[$templateId] = ($createdByTemplateId[$templateId] ?? 0) + 1;
+        }
+
+        foreach ($attemptedByTemplateId as $templateId => $attemptedCount) {
+            if ($attemptedCount > 0 && ($createdByTemplateId[$templateId] ?? 0) === 0) {
+                $profile = $familiesByTemplateId[$templateId] ?? null;
+                if ($profile) {
+                    $familyName = $profile->family_name;
+                    $profile->delete();
+                    $this->skippedItems[] = [
+                        'type' => 'Familia',
+                        'name' => $familyName,
+                        'identifier' => $templateId,
+                        'reason' => 'Todos sus integrantes ya existían',
+                    ];
+                }
+            }
         }
     }
 

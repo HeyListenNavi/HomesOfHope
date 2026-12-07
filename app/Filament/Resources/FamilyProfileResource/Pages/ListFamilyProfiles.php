@@ -9,12 +9,16 @@ use Filament\Actions;
 use Filament\Forms;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ListRecords;
+use Illuminate\Contracts\View\View;
 use Illuminate\Support\Facades\Storage;
 use Maatwebsite\Excel\Facades\Excel;
 
 class ListFamilyProfiles extends ListRecords
 {
     protected static string $resource = FamilyProfileResource::class;
+
+    /** @var array<int, array{type: string, name: string, identifier: string, reason: string}> */
+    public array $skippedImportItems = [];
 
     protected function getHeaderActions(): array
     {
@@ -42,12 +46,20 @@ class ListFamilyProfiles extends ListRecords
                         $file = Storage::disk('local')->path($data['attachment']);
 
                         try {
-                            Excel::import(new FamilyProfileImport, $file);
+                            $import = new FamilyProfileImport;
+                            Excel::import($import, $file);
 
-                            Notification::make()
-                                ->title('Importación finalizada con éxito')
-                                ->success()
-                                ->send();
+                            $skippedItems = $import->getSkippedItems();
+
+                            if ($skippedItems !== []) {
+                                $this->skippedImportItems = $skippedItems;
+                                $this->replaceMountedAction('skippedImportSummary');
+                            } else {
+                                Notification::make()
+                                    ->title('Importación finalizada con éxito')
+                                    ->success()
+                                    ->send();
+                            }
                         } catch (\Throwable $e) {
                             Notification::make()
                                 ->title('Error durante la importación')
@@ -64,5 +76,20 @@ class ListFamilyProfiles extends ListRecords
 
             Actions\CreateAction::make(),
         ];
+    }
+
+    public function skippedImportSummaryAction(): Actions\Action
+    {
+        return Actions\Action::make('skippedImportSummary')
+            ->modalHeading('Importación completada con registros omitidos')
+            ->modalDescription('Los siguientes registros ya existían en el sistema (por CURP) y no se importaron. El resto de la información se importó correctamente.')
+            ->modalIcon('heroicon-o-exclamation-triangle')
+            ->modalIconColor('warning')
+            ->modalContent(fn (): View => view('filament.family-profiles.skipped-import-modal', [
+                'items' => $this->skippedImportItems,
+            ]))
+            ->modalSubmitAction(false)
+            ->modalCancelActionLabel('Entendido')
+            ->modalWidth('2xl');
     }
 }
