@@ -244,6 +244,17 @@ class ApplicantService
         $applicant->save();
     }
 
+    public function recontactApplicant(Applicant $applicant, string $motivo): bool
+    {
+        $message = "¡Hola! 👋 Somos parte del equipo de Casas de Esperanza, nos ponemos en contacto contigo para dar seguimiento a tu proceso.\n";
+        $message .= "{$motivo}\n";
+        $message .= 'Cuando tengas oportunidad, por favor, respóndenos para poder continuar, si tienes alguna duda o necesitas ayuda, estamos aquí para apoyarte!';
+
+        return $this->whatsappService->send($applicant, $message, 'contactar_aplicante', [
+            'motivo' => $motivo,
+        ]);
+    }
+
     public function sendCompleteProfileNotification(Applicant $applicant, string $profileUrl): void
     {
         $message = "Hola {$applicant->applicant_name}! Hemos terminado de escanear los documentos de tu familia para tu solicitud.\n\n";

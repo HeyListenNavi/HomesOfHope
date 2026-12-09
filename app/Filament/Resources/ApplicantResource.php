@@ -369,6 +369,32 @@ class ApplicantResource extends Resource
                             $applicantService->sendCustomMessage($record, $data['message']);
                         }),
 
+                    Action::make('recontactApplicant')
+                        ->visible(fn (?Applicant $record): bool => auth()->user()->can('applicant.update')
+                            && $record !== null)
+                        ->label('Recontactar')
+                        ->icon('heroicon-o-chat-bubble-left-ellipsis')
+                        ->color('info')
+                        ->tooltip('Envía un mensaje de seguimiento al aplicante por WhatsApp (usa plantilla si han pasado más de 24 horas).')
+                        ->form([
+                            Forms\Components\Textarea::make('motivo')
+                                ->label('Motivo')
+                                ->required()
+                                ->rows(3)
+                                ->autoSize()
+                                ->placeholder('Escribe el motivo por el cual deseas recontactar a la familia...'),
+                        ])
+                        ->modalHeading('Recontactar aplicante')
+                        ->modalDescription("Se enviará un mensaje de seguimiento por WhatsApp al aplicante.\nRecuerda que si han pasado 24 horas desde la última interacción del aplicante con el bot se cobrará este mensaje.")
+                        ->modalSubmitActionLabel('Enviar mensaje')
+                        ->action(function (Action $action, array $data, Applicant $record, ApplicantService $applicantService): void {
+                            $applicantService->recontactApplicant($record, $data['motivo'])
+                                ? $action->success()
+                                : $action->failure();
+                        })
+                        ->successNotificationTitle('Mensaje de recontacto enviado')
+                        ->failureNotificationTitle('No se pudo enviar el mensaje de recontacto'),
+
                     Action::make('resendQuestion')
                         ->visible(fn (?Applicant $record) => auth()->user()->can('applicant.update')
                             && $record !== null
