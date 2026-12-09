@@ -6,9 +6,9 @@ use OpenLocationCode\OpenLocationCode;
 
 class LocationLinkParser
 {
-    private const float DEFAULT_REF_LAT = 32.5149;
+    private const DEFAULT_REF_LAT = 32.5149;
 
-    private const float DEFAULT_REF_LNG = -117.0382;
+    private const DEFAULT_REF_LNG = -117.0382;
 
     /**
      * Parse a location string (Plus Code, Google Maps URL, or "lat, lng") into coordinates and a map link.
