@@ -296,32 +296,12 @@ class ApplicantResource extends Resource
                         ->icon('heroicon-o-x-circle')
                         ->color('danger')
                         ->tooltip('Rechaza al aplicante y le envía el aviso de rechazo por WhatsApp.')
-                        ->form([
-                            Forms\Components\Select::make('predefined_reason')
-                                ->label('Motivo de rechazo')
-                                ->options(function (): array {
-                                    return collect(RejectionReason::cases())
-                                        ->mapWithKeys(fn (RejectionReason $reason) => [$reason->value => $reason->getLabel()])
-                                        ->put('other', 'Otro (Especificar)')
-                                        ->all();
-                                })
-                                ->required()
-                                ->native(false)
-                                ->live(),
-
-                            Forms\Components\Textarea::make('reason')
-                                ->label('Especificar razón')
-                                ->required(fn (Get $get) => $get('predefined_reason') === 'other')
-                                ->visible(fn (Get $get) => $get('predefined_reason') === 'other')
-                                ->rows(3)
-                                ->autoSize()
-                                ->placeholder('Escribe la razón detallada...'),
-                        ])
+                        ->form(self::rejectFormSchema())
                         ->requiresConfirmation()
                         ->modalHeading('Rechazar al aplicante')
                         ->modalDescription("¿Estás seguro de rechazar a este aplicante?\nRecuerda que si han pasado 24 horas desde la última interacción del aplicante con el bot se cobrara este mensaje")
                         ->action(function (array $data, Applicant $record, ApplicantService $applicantService) {
-                            $applicantService->rejectApplicant($record, $data['predefined_reason'] === 'other' ? $data['reason'] : $data['predefined_reason']);
+                            $applicantService->rejectApplicant($record, self::resolveRejectionReason($data));
                         }),
 
                     Action::make('rejectSilent')
@@ -344,13 +324,7 @@ class ApplicantResource extends Resource
                         ->icon('heroicon-o-chat-bubble-bottom-center-text')
                         ->color('info')
                         ->tooltip('Envía un mensaje de texto libre al aplicante por WhatsApp.')
-                        ->form([
-                            Forms\Components\Textarea::make('message')
-                                ->label('Mensaje')
-                                ->required()
-                                ->rows(5)
-                                ->placeholder('Escribe tu mensaje aquí...'),
-                        ])
+                        ->form(self::customMessageFormSchema())
                         ->modalHeading('Enviar mensaje personalizado')
                         ->disabled(function (Applicant $applicant) {
                             $conversation = $applicant->conversation;
@@ -376,14 +350,7 @@ class ApplicantResource extends Resource
                         ->icon('heroicon-o-chat-bubble-left-ellipsis')
                         ->color('info')
                         ->tooltip('Envía un mensaje de seguimiento al aplicante por WhatsApp (usa plantilla si han pasado más de 24 horas).')
-                        ->form([
-                            Forms\Components\Textarea::make('motivo')
-                                ->label('Motivo')
-                                ->required()
-                                ->rows(3)
-                                ->autoSize()
-                                ->placeholder('Escribe el motivo por el cual deseas recontactar a la familia...'),
-                        ])
+                        ->form(self::recontactFormSchema())
                         ->modalHeading('Recontactar aplicante')
                         ->modalDescription("Se enviará un mensaje de seguimiento por WhatsApp al aplicante.\nRecuerda que si han pasado 24 horas desde la última interacción del aplicante con el bot se cobrará este mensaje.")
                         ->modalSubmitActionLabel('Enviar mensaje')
@@ -620,40 +587,328 @@ class ApplicantResource extends Resource
                 ]),
             ])
             ->bulkActions([
-                Tables\Actions\BulkActionGroup::make([
-                    Tables\Actions\DeleteBulkAction::make()
-                        ->before(function (Collection $records) {
-                            foreach ($records as $record) {
-                                if ($record->conversation) {
-                                    $record->conversation->delete();
-                                }
-                            }
-                        }),
-                    Tables\Actions\BulkAction::make('exportSelected')
-                        ->label('Exportar a CSV')
-                        ->icon('heroicon-m-arrow-down-tray')
-                        ->action(function (Collection $records) {
-                            return new StreamedResponse(function () use ($records) {
-                                $handle = fopen('php://output', 'w');
-                                fputcsv($handle, ['Telefono', 'Nombre', 'CURP', 'Estatus']);
-
-                                $records->each(function ($applicant) use ($handle) {
-                                    fputcsv($handle, [
-                                        $applicant->chat_id,
-                                        $applicant->applicant_name,
-                                        $applicant->curp,
-                                        $applicant->process_status instanceof ApplicantStatus ? $applicant->process_status->value : $applicant->process_status,
-                                    ]);
-                                });
-
-                                fclose($handle);
-                            }, 200, [
-                                'Content-Type' => 'text/csv',
-                                'Content-Disposition' => 'attachment; filename="aplicantes-export-'.now()->format('Y-m-d').'.csv"',
-                            ]);
-                        }),
-                ]),
+                Tables\Actions\BulkActionGroup::make(self::getTableBulkActions()),
             ]);
+    }
+
+    /**
+     * @return array<int, Forms\Components\Component>
+     */
+    private static function rejectFormSchema(): array
+    {
+        return [
+            Forms\Components\Select::make('predefined_reason')
+                ->label('Motivo de rechazo')
+                ->options(function (): array {
+                    return collect(RejectionReason::cases())
+                        ->mapWithKeys(fn (RejectionReason $reason): array => [$reason->value => $reason->getLabel()])
+                        ->put('other', 'Otro (Especificar)')
+                        ->all();
+                })
+                ->required()
+                ->native(false)
+                ->live(),
+
+            Forms\Components\Textarea::make('reason')
+                ->label('Especificar razón')
+                ->required(fn (Get $get): bool => $get('predefined_reason') === 'other')
+                ->visible(fn (Get $get): bool => $get('predefined_reason') === 'other')
+                ->rows(3)
+                ->autoSize()
+                ->placeholder('Escribe la razón detallada...'),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    private static function resolveRejectionReason(array $data): string
+    {
+        return $data['predefined_reason'] === 'other'
+            ? (string) $data['reason']
+            : (string) $data['predefined_reason'];
+    }
+
+    /**
+     * @return array<int, Forms\Components\Component>
+     */
+    private static function customMessageFormSchema(): array
+    {
+        return [
+            Forms\Components\Textarea::make('message')
+                ->label('Mensaje')
+                ->required()
+                ->rows(5)
+                ->placeholder('Escribe tu mensaje aquí...'),
+        ];
+    }
+
+    /**
+     * @return array<int, Forms\Components\Component>
+     */
+    private static function recontactFormSchema(): array
+    {
+        return [
+            Forms\Components\Textarea::make('motivo')
+                ->label('Motivo')
+                ->required()
+                ->rows(3)
+                ->autoSize()
+                ->placeholder('Escribe el motivo por el cual deseas recontactar a la familia...'),
+        ];
+    }
+
+    /**
+     * @return array<int, Tables\Actions\BulkAction>
+     */
+    private static function getTableBulkActions(): array
+    {
+        return [
+            Tables\Actions\BulkAction::make('approveStage')
+                ->visible(fn (): bool => auth()->user()->can('applicant.update'))
+                ->label('Aprobar etapa')
+                ->icon('heroicon-o-check-circle')
+                ->color('primary')
+                ->requiresConfirmation()
+                ->modalHeading('Pasar a la siguiente etapa')
+                ->modalDescription("¿Estás seguro de aprobar a los aplicantes seleccionados? Esta acción no se puede deshacer.\nRecuerda que si han pasado 24 horas desde la última interacción del aplicante con el bot se cobrará este mensaje.")
+                ->modalSubmitActionLabel('Sí, aprobar!')
+                ->deselectRecordsAfterCompletion()
+                ->successNotificationTitle('Etapa aprobada para los aplicantes elegibles')
+                ->action(function (Tables\Actions\BulkAction $action, Collection $records, ApplicantService $applicantService): void {
+                    foreach ($records as $record) {
+                        if (in_array($record->process_status, [ApplicantStatus::Approved, ApplicantStatus::StaffApproved], true)) {
+                            continue;
+                        }
+
+                        $applicantService->approveStage($record);
+                    }
+
+                    $action->success();
+                }),
+
+            Tables\Actions\BulkAction::make('approveFinal')
+                ->visible(fn (): bool => auth()->user()->can('applicant.update'))
+                ->label('Aprobar definitivamente')
+                ->icon('heroicon-o-check-circle')
+                ->color('success')
+                ->requiresConfirmation()
+                ->modalHeading('Aprobar aplicantes')
+                ->modalDescription("Esta acción marcará a los aplicantes seleccionados como aprobados y les enviará el enlace para la selección de grupo. ¿Estás seguro?\nRecuerda que si han pasado 24 horas desde la última interacción del aplicante con el bot se cobrará este mensaje.")
+                ->deselectRecordsAfterCompletion()
+                ->successNotificationTitle('Aplicantes aprobados definitivamente')
+                ->action(function (Tables\Actions\BulkAction $action, Collection $records, ApplicantService $applicantService): void {
+                    foreach ($records as $record) {
+                        if ($record->process_status === ApplicantStatus::StaffApproved) {
+                            continue;
+                        }
+
+                        $applicantService->approveApplicantFinal($record);
+                    }
+
+                    $action->success();
+                }),
+
+            Tables\Actions\BulkAction::make('approveSilent')
+                ->visible(fn (): bool => auth()->user()->can('applicant.update'))
+                ->label('Aprobar sin notificar')
+                ->icon('heroicon-o-check-circle')
+                ->color('success')
+                ->requiresConfirmation()
+                ->modalHeading('Aprobar aplicantes (sin notificar)')
+                ->deselectRecordsAfterCompletion()
+                ->successNotificationTitle('Aplicantes marcados como aprobados')
+                ->action(function (Tables\Actions\BulkAction $action, Collection $records, ApplicantService $applicantService): void {
+                    foreach ($records as $record) {
+                        if ($record->process_status === ApplicantStatus::StaffApproved) {
+                            continue;
+                        }
+
+                        $applicantService->setProcessStatusSilently($record, 'staff_approved');
+                    }
+
+                    $action->success();
+                }),
+
+            Tables\Actions\BulkAction::make('rejectApplicant')
+                ->visible(fn (): bool => auth()->user()->can('applicant.update'))
+                ->label('Rechazar definitivamente')
+                ->icon('heroicon-o-x-circle')
+                ->color('danger')
+                ->form(self::rejectFormSchema())
+                ->requiresConfirmation()
+                ->modalHeading('Rechazar aplicantes')
+                ->modalDescription("¿Estás seguro de rechazar a los aplicantes seleccionados?\nRecuerda que si han pasado 24 horas desde la última interacción del aplicante con el bot se cobrará este mensaje.")
+                ->deselectRecordsAfterCompletion()
+                ->successNotificationTitle('Aplicantes rechazados')
+                ->action(function (Tables\Actions\BulkAction $action, Collection $records, array $data, ApplicantService $applicantService): void {
+                    $reason = self::resolveRejectionReason($data);
+
+                    foreach ($records as $record) {
+                        if ($record->process_status === ApplicantStatus::StaffRejected) {
+                            continue;
+                        }
+
+                        $applicantService->rejectApplicant($record, $reason);
+                    }
+
+                    $action->success();
+                }),
+
+            Tables\Actions\BulkAction::make('rejectSilent')
+                ->visible(fn (): bool => auth()->user()->can('applicant.update'))
+                ->label('Rechazar sin notificar')
+                ->icon('heroicon-o-x-circle')
+                ->color('danger')
+                ->requiresConfirmation()
+                ->modalHeading('Rechazar aplicantes (sin notificar)')
+                ->deselectRecordsAfterCompletion()
+                ->successNotificationTitle('Aplicantes marcados como rechazados')
+                ->action(function (Tables\Actions\BulkAction $action, Collection $records, ApplicantService $applicantService): void {
+                    foreach ($records as $record) {
+                        if ($record->process_status === ApplicantStatus::StaffRejected) {
+                            continue;
+                        }
+
+                        $applicantService->setProcessStatusSilently($record, 'staff_rejected');
+                    }
+
+                    $action->success();
+                }),
+
+            Tables\Actions\BulkAction::make('sendCustomMessage')
+                ->visible(fn (): bool => auth()->user()->can('applicant.update'))
+                ->label('Enviar mensaje personalizado')
+                ->icon('heroicon-o-chat-bubble-bottom-center-text')
+                ->color('info')
+                ->form(self::customMessageFormSchema())
+                ->modalHeading('Enviar mensaje personalizado')
+                ->modalDescription('Solo se enviará a los aplicantes con una sesión activa de WhatsApp (últimas 23 horas).')
+                ->deselectRecordsAfterCompletion()
+                ->successNotificationTitle('Mensaje personalizado procesado')
+                ->action(function (Tables\Actions\BulkAction $action, Collection $records, array $data, ApplicantService $applicantService): void {
+                    foreach ($records as $record) {
+                        $applicantService->sendCustomMessage($record, $data['message']);
+                    }
+
+                    $action->success();
+                }),
+
+            Tables\Actions\BulkAction::make('recontactApplicant')
+                ->visible(fn (): bool => auth()->user()->can('applicant.update'))
+                ->label('Recontactar')
+                ->icon('heroicon-o-chat-bubble-left-ellipsis')
+                ->color('info')
+                ->form(self::recontactFormSchema())
+                ->modalHeading('Recontactar aplicantes')
+                ->modalDescription("Se enviará un mensaje de seguimiento por WhatsApp a los aplicantes seleccionados.\nRecuerda que si han pasado 24 horas desde la última interacción del aplicante con el bot se cobrará este mensaje.")
+                ->modalSubmitActionLabel('Enviar mensaje')
+                ->deselectRecordsAfterCompletion()
+                ->successNotificationTitle('Mensajes de recontacto enviados')
+                ->action(function (Tables\Actions\BulkAction $action, Collection $records, array $data, ApplicantService $applicantService): void {
+                    foreach ($records as $record) {
+                        $applicantService->recontactApplicant($record, $data['motivo']);
+                    }
+
+                    $action->success();
+                }),
+
+            Tables\Actions\BulkAction::make('resendQuestion')
+                ->visible(fn (): bool => auth()->user()->can('applicant.update'))
+                ->label('Reenviar pregunta actual')
+                ->icon('heroicon-o-question-mark-circle')
+                ->color('warning')
+                ->requiresConfirmation()
+                ->modalHeading('Reenviar pregunta')
+                ->modalDescription("¿Estás seguro de reenviar la pregunta actual a los aplicantes seleccionados?\nRecuerda que si han pasado 24 horas desde la última interacción del aplicante con el bot se cobrará este mensaje.")
+                ->deselectRecordsAfterCompletion()
+                ->successNotificationTitle('Pregunta reenviada a los aplicantes elegibles')
+                ->action(function (Tables\Actions\BulkAction $action, Collection $records, ApplicantService $applicantService): void {
+                    foreach ($records as $record) {
+                        if (in_array($record->process_status, [
+                            ApplicantStatus::Approved,
+                            ApplicantStatus::StaffApproved,
+                            ApplicantStatus::Rejected,
+                            ApplicantStatus::StaffRejected,
+                        ], true)) {
+                            continue;
+                        }
+
+                        $applicantService->reSendCurrentQuestion($record);
+                    }
+
+                    $action->success();
+                }),
+
+            Tables\Actions\BulkAction::make('resendGroupLink')
+                ->visible(fn (): bool => auth()->user()->can('applicant.update'))
+                ->label('Reenviar enlace de grupo')
+                ->icon('heroicon-o-link')
+                ->color('warning')
+                ->requiresConfirmation()
+                ->modalHeading('Reenviar enlace de grupo')
+                ->modalDescription("¿Estás seguro de reenviar el enlace de selección de grupo a los aplicantes aprobados seleccionados?\nRecuerda que si han pasado 24 horas desde la última interacción del aplicante con el bot se cobrará este mensaje.")
+                ->deselectRecordsAfterCompletion()
+                ->successNotificationTitle('Enlace reenviado a los aplicantes aprobados')
+                ->action(function (Tables\Actions\BulkAction $action, Collection $records, ApplicantService $applicantService): void {
+                    foreach ($records as $record) {
+                        $applicantService->reSendGroupSelectionLink($record);
+                    }
+
+                    $action->success();
+                }),
+
+            Tables\Actions\BulkAction::make('restartApplicant')
+                ->visible(fn (): bool => auth()->user()->can('applicant.delete'))
+                ->label('Reiniciar proceso')
+                ->icon('heroicon-o-arrow-path')
+                ->color('gray')
+                ->requiresConfirmation()
+                ->modalHeading('Reiniciar proceso de los aplicantes')
+                ->modalDescription("¿Estás seguro de reiniciar el proceso de los aplicantes seleccionados? Se eliminarán todas las respuestas existentes.\nRecuerda que si han pasado 24 horas desde la última interacción del aplicante con el bot se cobrará este mensaje.")
+                ->deselectRecordsAfterCompletion()
+                ->successNotificationTitle('Proceso reiniciado para los aplicantes seleccionados')
+                ->action(function (Tables\Actions\BulkAction $action, Collection $records, ApplicantService $applicantService): void {
+                    foreach ($records as $record) {
+                        $applicantService->resetApplicant($record);
+                    }
+
+                    $action->success();
+                }),
+
+            Tables\Actions\DeleteBulkAction::make()
+                ->before(function (Collection $records): void {
+                    foreach ($records as $record) {
+                        if ($record->conversation) {
+                            $record->conversation->delete();
+                        }
+                    }
+                }),
+
+            Tables\Actions\BulkAction::make('exportSelected')
+                ->label('Exportar a CSV')
+                ->icon('heroicon-m-arrow-down-tray')
+                ->action(function (Collection $records): StreamedResponse {
+                    return new StreamedResponse(function () use ($records): void {
+                        $handle = fopen('php://output', 'w');
+                        fputcsv($handle, ['Telefono', 'Nombre', 'CURP', 'Estatus']);
+
+                        $records->each(function ($applicant) use ($handle): void {
+                            fputcsv($handle, [
+                                $applicant->chat_id,
+                                $applicant->applicant_name,
+                                $applicant->curp,
+                                $applicant->process_status instanceof ApplicantStatus ? $applicant->process_status->value : $applicant->process_status,
+                            ]);
+                        });
+
+                        fclose($handle);
+                    }, 200, [
+                        'Content-Type' => 'text/csv',
+                        'Content-Disposition' => 'attachment; filename="aplicantes-export-'.now()->format('Y-m-d').'.csv"',
+                    ]);
+                }),
+        ];
     }
 
     public static function extractLocationUrl(?string $state): ?string
