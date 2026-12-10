@@ -13,7 +13,7 @@ class WhatsappService
 
     public function __construct(protected WhatsappClient $whatsappClient)
     {
-        $this->templateLang = env('WHATSAPP_TEMPLATE_LANG', 'es');
+        $this->templateLang = config('services.whatsapp.template_lang', 'es');
     }
 
     public function send(Applicant $applicant, string $text, ?string $templateName = null, array $parameters = []): bool
@@ -24,9 +24,13 @@ class WhatsappService
         }
 
         if ($this->hasActiveSession($applicant)) {
-            $this->logMessage($applicant, $text);
+            $resolvedText = $templateName
+                ? ($this->resolveTemplateText($templateName, $parameters) ?? $text)
+                : $text;
 
-            return $this->whatsappClient->sendText($applicant->chat_id, $text);
+            $this->logMessage($applicant, $resolvedText);
+
+            return $this->whatsappClient->sendText($applicant->chat_id, $resolvedText);
         }
 
         if ($templateName) {
@@ -57,6 +61,35 @@ class WhatsappService
         }
 
         return Carbon::parse($lastUserMessage->created_at)->diffInHours(now()) < 23;
+    }
+
+    protected function resolveTemplateText(string $templateName, array $parameters = []): ?string
+    {
+        $templateBody = $this->whatsappClient->getTemplateBody($templateName, $this->templateLang);
+
+        if ($templateBody === null) {
+            return null;
+        }
+
+        return $this->interpolateTemplate($templateBody, $parameters);
+    }
+
+    /**
+     * @param  array<string, mixed>  $parameters
+     */
+    protected function interpolateTemplate(string $body, array $parameters): string
+    {
+        $replacements = [];
+        $positionalIndex = 1;
+
+        foreach ($parameters as $key => $value) {
+            $stringValue = (string) $value;
+            $replacements['{{'.$key.'}}'] = $stringValue;
+            $replacements['{{'.$positionalIndex.'}}'] = $stringValue;
+            $positionalIndex++;
+        }
+
+        return strtr($body, $replacements);
     }
 
     protected function logMessage(Applicant $applicant, string $content): void
